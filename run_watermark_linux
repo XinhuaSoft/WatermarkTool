@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+
+set -u
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PYTHON_SCRIPT="$SCRIPT_DIR/watermark_tool.py"
+REQUIREMENTS_PATH="$SCRIPT_DIR/requirements.txt"
+VENV_PATH="$SCRIPT_DIR/.venv"
+VENV_PYTHON="$VENV_PATH/bin/python"
+ACTIVATE_SCRIPT="$VENV_PATH/bin/activate"
+
+if [[ ! -f "$PYTHON_SCRIPT" ]]; then
+  echo "Python script not found: $PYTHON_SCRIPT" >&2
+  exit 1
+fi
+
+if [[ "$#" -eq 0 ]]; then
+  echo "Usage example:"
+  echo "  ./run_watermark_linux input.pdf output.pdf --text \"CONFIDENTIAL\" --position tile"
+  exit 1
+fi
+
+if command -v python3 >/dev/null 2>&1; then
+  BOOTSTRAP_PYTHON="python3"
+elif command -v python >/dev/null 2>&1; then
+  BOOTSTRAP_PYTHON="python"
+else
+  echo "Python is not found. Install Python and ensure python3 or python is in PATH." >&2
+  exit 1
+fi
+
+if [[ ! -f "$VENV_PYTHON" ]]; then
+  echo "Creating virtual environment at: $VENV_PATH"
+  "$BOOTSTRAP_PYTHON" -m venv "$VENV_PATH"
+  if [[ "$?" -ne 0 ]]; then
+    echo "Failed to create virtual environment." >&2
+    exit 1
+  fi
+fi
+
+if [[ ! -f "$ACTIVATE_SCRIPT" ]]; then
+  echo "Activate script not found: $ACTIVATE_SCRIPT" >&2
+  exit 1
+fi
+
+# shellcheck disable=SC1090
+source "$ACTIVATE_SCRIPT"
+
+cleanup() {
+  if type deactivate >/dev/null 2>&1; then
+    deactivate
+  fi
+}
+trap cleanup EXIT
+
+if [[ -f "$REQUIREMENTS_PATH" ]]; then
+  mapfile -t REQUIRED_PACKAGES < <(
+    sed -E 's/#.*$//' "$REQUIREMENTS_PATH" |
+      sed -E '/^[[:space:]]*$/d' |
+      sed -E 's/[[:space:]]//g' |
+      sed -E 's/[<>=!~].*$//' |
+      sed -E 's/\[.*\]$//'
+  )
+
+  MISSING_PACKAGES=()
+  for pkg in "${REQUIRED_PACKAGES[@]}"; do
+    [[ -z "$pkg" ]] && continue
+    if ! python -m pip show "$pkg" >/dev/null 2>&1; then
+      MISSING_PACKAGES+=("$pkg")
+    fi
+  done
+
+  if [[ "${#MISSING_PACKAGES[@]}" -gt 0 ]]; then
+    echo "Installing missing dependencies: ${MISSING_PACKAGES[*]}"
+    python -m pip install -r "$REQUIREMENTS_PATH"
+    if [[ "$?" -ne 0 ]]; then
+      echo "Failed to install dependencies." >&2
+      exit 1
+    fi
+  else
+    echo "All dependencies are already installed in the virtual environment."
+  fi
+fi
+
+python "$PYTHON_SCRIPT" "$@"
+SCRIPT_EXIT_CODE="$?"
+
+exit "$SCRIPT_EXIT_CODE"
